@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Печать</title>
+<style>
+  :root { --acc:#6b4eff; --bg:#f5f5f7; --card:#fff; --txt:#1c1c1e; --mut:#8e8e93; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.4 -apple-system,system-ui,sans-serif; background:var(--bg); color:var(--txt); }
+  main { max-width:520px; margin:0 auto; padding:12px 12px 120px; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  header h1 { font-size:22px; margin:0; flex:1; }
+  #status { font-size:13px; color:var(--mut); }
+  #status.ok { color:#1a9e4b; }
+  button, .btn { font:inherit; border:0; border-radius:12px; padding:10px 16px; background:var(--acc); color:#fff; cursor:pointer; }
+  button.sec { background:#e5e5ea; color:var(--txt); }
+  button:disabled { opacity:.45; }
+  .tabs { display:flex; background:#e5e5ea; border-radius:12px; padding:3px; margin-bottom:12px; }
+  .tabs button { flex:1; background:transparent; color:var(--txt); padding:8px; border-radius:10px; }
+  .tabs button.on { background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .card { background:var(--card); border-radius:16px; padding:14px; margin-bottom:12px; }
+  .pick { display:block; text-align:center; padding:18px; border:2px dashed #c7c7cc; border-radius:14px; color:var(--acc); font-weight:600; cursor:pointer; }
+  .pick input { display:none; }
+  .paper { background:#fff; border:1px solid #e5e5ea; border-radius:6px; padding:8px 0; margin-top:12px; max-height:60vh; overflow:auto; }
+  #preview { display:block; width:100%; image-rendering:pixelated; }
+  .row { display:flex; align-items:center; gap:10px; margin:10px 0; }
+  .row label { width:110px; flex-shrink:0; font-size:14px; }
+  .row input[type=range] { flex:1; }
+  .row select, textarea { font:inherit; padding:8px; border:1px solid #d1d1d6; border-radius:10px; background:#fff; }
+  .row select { flex:1; }
+  textarea { width:100%; min-height:120px; resize:vertical; }
+  .chk { display:flex; align-items:center; gap:8px; font-size:14px; margin:8px 0; }
+  details summary { cursor:pointer; color:var(--mut); font-size:14px; }
+  #log { font:11px/1.3 ui-monospace,monospace; white-space:pre-wrap; max-height:200px; overflow:auto; color:#555; }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:rgba(255,255,255,.95); backdrop-filter:blur(10px);
+         border-top:1px solid #e5e5ea; padding:12px 12px calc(12px + env(safe-area-inset-bottom)); }
+  .bar > div { max-width:520px; margin:0 auto; }
+  #printBtn { width:100%; padding:14px; font-size:18px; font-weight:600; }
+  progress { width:100%; height:6px; margin-top:8px; display:none; }
+  .warn { background:#fff4e5; color:#8a5300; border-radius:12px; padding:10px 12px; font-size:14px; margin-bottom:12px; display:none; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Печать</h1>
+    <span id="status">не подключено</span>
+    <button id="connectBtn">Подключить</button>
+  </header>
+
+  <div class="warn" id="noBt">
+    Этот браузер не умеет Bluetooth. Откройте страницу в <b>Chrome</b> на Android или компьютере,
+    а на iPhone — в бесплатном браузере <b>Bluefy</b> из App Store.
+  </div>
+
+  <div class="tabs">
+    <button data-mode="photo" class="on">Фото</button>
+    <button data-mode="text">Текст</button>
+  </div>
+
+  <section class="card" id="photoPane">
+    <label class="pick"><input type="file" id="file" accept="image/*">Выбрать фото</label>
+    <div class="row"><label>Яркость</label><input type="range" id="bright" min="-100" max="100" value="0"></div>
+    <div class="row"><label>Контраст</label><input type="range" id="contrast" min="-100" max="100" value="20"></div>
+    <div class="row"><label>Обработка</label>
+      <select id="dither">
+        <option value="fs">Плавная (фото)</option>
+        <option value="atkinson">Контрастная</option>
+        <option value="threshold">Чёрно-белая</option>
+      </select>
+    </div>
+    <label class="chk"><input type="checkbox" id="rotate"> Повернуть на 90° (крупнее для горизонтальных фото)</label>
+  </section>
+
+  <section class="card hidden" id="textPane">
+    <textarea id="text" placeholder="Напишите текст…"></textarea>
+    <div class="row"><label>Размер</label><input type="range" id="fsize" min="16" max="96" value="32"></div>
+    <div class="row"><label>Выравнивание</label>
+      <select id="align"><option value="left">Слева</option><option value="center">По центру</option></select>
+    </div>
+    <label class="chk"><input type="checkbox" id="bold" checked> Жирный</label>
+  </section>
+
+  <section class="card">
+    <div class="row"><label>Темнота печати</label><input type="range" id="energy" min="0" max="100" value="45"></div>
+    <div class="paper"><canvas id="preview" width="384" height="1"></canvas></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Настройки и журнал</summary>
+      <div class="row"><label>Протокол</label>
+        <select id="proto">
+          <option value="auto">Автоматически</option>
+          <option value="classic">Классический (51 78)</option>
+          <option value="mxw">MXW01 (22 21)</option>
+        </select>
+      </div>
+      <div class="row"><label>Ширина, точек</label>
+        <select id="width"><option>384</option><option>576</option></select>
+      </div>
+      <div class="row"><label>Прокрутка в конце</label><input type="range" id="feed" min="0" max="200" value="80"></div>
+      <div class="row"><label>Размер пакета</label><input type="range" id="chunk" min="20" max="240" value="120"></div>
+      <div class="row"><label>Пауза, мс</label><input type="range" id="delay" min="0" max="40" value="10"></div>
+      <label class="chk"><input type="checkbox" id="flip"> Печатает вверх ногами — перевернуть</label>
+      <label class="chk"><input type="checkbox" id="msb"> Картинка «рябит» — другой порядок бит</label>
+      <div id="log"></div>
+    </details>
+  </section>
+</main>
+
+<div class="bar"><div>
+  <button id="printBtn" disabled>Печать</button>
+  <progress id="prog" max="1" value="0"></progress>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
+function log(s) { const el = $('log'); el.textContent += s + '\n'; el.scrollTop = el.scrollHeight; }
+
+/* ---------- Подготовка изображения ---------- */
+let mode = 'photo', srcImg = null, job = null;
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  $('photoPane').classList.toggle('hidden', mode !== 'photo');
+  $('textPane').classList.toggle('hidden', mode !== 'text');
+  render();
+});
+
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { srcImg = img; render(); };
+  img.src = URL.createObjectURL(f);
+};
+['bright','contrast','dither','rotate','text','fsize','align','bold','width','flip']
+  .forEach(id => $(id).addEventListener('input', render));
+
+function drawSource() {
+  const w = +$('width').value;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  if (mode === 'photo') {
+    if (!srcImg) return null;
+    const iw = srcImg.naturalWidth, ih = srcImg.naturalHeight, rot = $('rotate').checked;
+    const h = Math.round((rot ? iw : ih) * w / (rot ? ih : iw));
+    c.width = w; c.height = h;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    if (rot) { x.translate(w, 0); x.rotate(Math.PI / 2); x.drawImage(srcImg, 0, 0, h, w); }
+    else x.drawImage(srcImg, 0, 0, w, h);
+  } else {
+    const t = $('text').value; if (!t.trim()) return null;
+    const fs = +$('fsize').value, font = ($('bold').checked ? 'bold ' : '') + fs + 'px -apple-system,system-ui,sans-serif';
+    x.font = font;
+    const lines = [];
+    for (const para of t.split('\n')) {
+      let cur = '';
+      for (const word of para.split(' ')) {
+        const test = cur ? cur + ' ' + word : word;
+        if (x.measureText(test).width > w - 8 && cur) { lines.push(cur); cur = word; } else cur = test;
+      }
+      lines.push(cur);
+    }
+    const lh = Math.round(fs * 1.25);
+    c.width = w; c.height = lines.length * lh + 8;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, c.height);
+    x.font = font; x.fillStyle = '#000'; x.textBaseline = 'top';
+    lines.forEach((l, i) => {
+      const lw = x.measureText(l).width;
+      x.fillText(l, $('align').value === 'center' ? (w - lw) / 2 : 4, 4 + i * lh);
+    });
+  }
+  return c;
+}
+
+function dither(g, w, h, kind) {
+  const out = new Uint8Array(w * h);
+  if (kind === 'threshold') { for (let i = 0; i < g.length; i++) out[i] = g[i] < 128 ? 1 : 0; return out; }
+  const K = kind === 'atkinson'
+    ? [[1,0,1/8],[2,0,1/8],[-1,1,1/8],[0,1,1/8],[1,1,1/8],[0,2,1/8]]
+    : [[1,0,7/16],[-1,1,3/16],[0,1,5/16],[1,1,1/16]];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, o = g[i], nv = o < 128 ? 0 : 255;
+    out[i] = nv ? 0 : 1;
+    const e = o - nv;
+    for (const [dx, dy, f] of K) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && xx < w && yy < h) g[yy * w + xx] += e * f;
+    }
+  }
+  return out;
+}
+
+function render() {
+  const c = drawSource();
+  const pv = $('preview'), px = pv.getContext('2d');
+  if (!c) { job = null; pv.width = +$('width').value; pv.height = 1; updateBtn(); return; }
+  const w = c.width, h = c.height;
+  const d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const g = new Float32Array(w * h);
+  const br = +$('bright').value, ct = +$('contrast').value;
+  const f = (259 * (ct + 255)) / (255 * (259 - ct));
+  for (let i = 0; i < g.length; i++) {
+    let v = 0.299 * d[4*i] + 0.587 * d[4*i+1] + 0.114 * d[4*i+2];
+    if (mode === 'photo') v = f * (v - 128) + 128 + br;
+    g[i] = v;
+  }
+  const bits = dither(g, w, h, mode === 'text' ? 'threshold' : $('dither').value);
+  job = { w, h, bits };
+  pv.width = w; pv.height = h;
+  const im = px.createImageData(w, h);
+  for (let i = 0; i < bits.length; i++) {
+    const v = bits[i] ? 0 : 255;
+    im.data[4*i] = im.data[4*i+1] = im.data[4*i+2] = v; im.data[4*i+3] = 255;
+  }
+  px.putImageData(im, 0, 0);
+  updateBtn();
+}
+
+/* Строки по 1 бит на точку; по умолчанию младший бит = левая точка */
+function packRows({ w, h, bits }) {
+  const bpl = w / 8, flip = $('flip').checked, msb = $('msb').checked, rows = [];
+  for (let y = 0; y < h; y++) {
+    const sy = flip ? h - 1 - y : y, row = new Uint8Array(bpl);
+    for (let x = 0; x < w; x++) {
+      const sx = flip ? w - 1 - x : x;
+      if (bits[sy * w + sx]) row[x >> 3] |= msb ? (0x80 >> (x & 7)) : (1 << (x & 7));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/* ---------- Bluetooth ---------- */
+let dev = null, chWrite = null, chNotify = null, chData = null, proto = null, paused = false, waiters = [];
+
+function crc8(a) {
+  let c = 0;
+  for (const b of a) { c ^= b; for (let i = 0; i < 8; i++) c = c & 0x80 ? ((c << 1) ^ 7) & 0xff : (c << 1) & 0xff; }
+  return c;
+}
+function packet(h1, h2, cmd, data) {
+  data = Array.from(data);
+  return [h1, h2, cmd, 0x00, data.length & 0xff, data.length >> 8, ...data, crc8(data), 0xff];
+}
+const pktC = (cmd, data) => packet(0x51, 0x78, cmd, data);
+const pktM = (cmd, data) => packet(0x22, 0x21, cmd, data);
+
+async function write(ch, bytes) {
+  const u = Uint8Array.from(bytes);
+  if (ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(u);
+  else await ch.writeValue(u);
+}
+async function sendStream(ch, bytes) {
+  const chunk = +$('chunk').value, delay = +$('delay').value, prog = $('prog');
+  for (let i = 0; i < bytes.length; i += chunk) {
+    let t = 0; while (paused && t++ < 500) await sleep(20);
+    await write(ch, bytes.subarray(i, i + chunk));
+    if (delay) await sleep(delay);
+    prog.value = i / bytes.length;
+  }
+  prog.value = 1;
+}
+function onNotify(e) {
+  const v = new Uint8Array(e.target.value.buffer.slice(0));
+  log('← ' + hex(v));
+  if (v[0] === 0x51 && v[1] === 0x78 && v[2] === 0xae) paused = v[6] === 0x10;
+  waiters = waiters.filter(w => { if (v[2] === w.cmd) { w.res(v); return false; } return true; });
+}
+function waitNotify(cmd, ms) {
+  return new Promise(res => {
+    const wt = { cmd, res: v => { clearTimeout(t); res(v); } };
+    const t = setTimeout(() => { waiters = waiters.filter(x => x !== wt); res(null); }, ms);
+    waiters.push(wt);
+  });
+}
+
+function setStatus(s, ok) { $('status').textContent = s; $('status').classList.toggle('ok', !!ok); }
+function updateBtn() { $('printBtn').disabled = !(job && chWrite); }
+
+async function connect() {
+  try {
+    setStatus('поиск…');
+    dev = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [0xae30, 0xaf30, 0xff00, 0x18f0]
+    });
+    dev.addEventListener('gattserverdisconnected', () => {
+      chWrite = null; setStatus('отключено'); $('connectBtn').textContent = 'Подключить'; updateBtn();
+    });
+    const srv = await dev.gatt.connect();
+    let svc = null;
+    for (const u of [0xae30, 0xaf30, 0xff00, 0x18f0]) { try { svc = await srv.getPrimaryService(u); break; } catch (e) {} }
+    if (!svc) throw new Error('Не нашёл сервис принтера. Это точно камера?');
+    const chars = await svc.getCharacteristics();
+    const props = ['read','write','writeWithoutResponse','notify','indicate'];
+    log('Сервис ' + svc.uuid + '\n' + chars.map(c => '  ' + c.uuid.slice(4, 8) + ' ' +
+      props.filter(k => c.properties[k]).join(',')).join('\n'));
+    const byId = s => chars.find(c => c.uuid.slice(4, 8) === s);
+    chWrite = byId('ae01') || chars.find(c => c.properties.writeWithoutResponse || c.properties.write);
+    chNotify = byId('ae02') || chars.find(c => c.properties.notify);
+    chData = byId('ae03') || null;
+    if (chNotify) { await chNotify.startNotifications(); chNotify.addEventListener('characteristicvaluechanged', onNotify); }
+    proto = $('proto').value === 'auto' ? (chData ? 'mxw' : 'classic') : $('proto').value;
+    log('Протокол: ' + proto);
+    setStatus((dev.name || 'принтер') + ' ✓', true);
+    $('connectBtn').textContent = 'Сменить';
+    updateBtn();
+  } catch (e) {
+    if (e.name !== 'NotFoundError') { setStatus('ошибка'); alert(e.message); log('ERR ' + e.message); }
+    else setStatus('не подключено');
+  }
+}
+
+async function printClassic(rows) {
+  const e = Math.round(0x1000 + (+$('energy').value / 100) * (0xffff - 0x1000));
+  const feed = +$('feed').value;
+  const out = [
+    ...pktC(0xa3, [0x00]),              // состояние
+    ...pktC(0xa4, [0x33]),              // качество
+    ...pktC(0xaf, [e & 0xff, e >> 8]),  // энергия (темнота)
+    ...pktC(0xbe, [0x01]),              // применить энергию
+    ...pktC(0xbd, [0x20]),              // скорость
+    ...pktC(0xa6, [0xaa,0x55,0x17,0x38,0x44,0x5f,0x5f,0x5f,0x44,0x38,0x2c]),
+  ];
+  for (const r of rows) out.push(...pktC(0xa2, r));
+  out.push(
+    ...pktC(0xa6, [0xaa,0x55,0x17,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x17]),
+    ...pktC(0xa1, [feed & 0xff, feed >> 8]),
+    ...pktC(0xa3, [0x00])
+  );
+  await sendStream(chWrite, Uint8Array.from(out));
+}
+
+async function printMXW(rows) {
+  const bpl = rows[0].length;
+  const intensity = Math.round(+$('energy').value / 100 * 255);
+  await write(chWrite, pktM(0xa2, [intensity]));
+  let p = waitNotify(0xa1, 2000);
+  await write(chWrite, pktM(0xa1, [0x00]));
+  const st = await p;
+  if (st && st[12] !== undefined && st[12] !== 0) log('Статус: возможно, нет бумаги или перегрев');
+
+  const extra = Math.round(+$('feed').value / 2);
+  const lines = Math.max(rows.length + extra, 90);
+  const data = new Uint8Array(lines * bpl);
+  rows.forEach((r, i) => data.set(r, i * bpl));
+
+  p = waitNotify(0xa9, 3000);
+  await write(chWrite, pktM(0xa9, [lines & 0xff, lines >> 8, 0x30, 0x00]));
+  const r = await p;
+  if (r && r[6] !== 0) throw new Error('Камера отказалась печатать (нет бумаги, крышка открыта или разряжена?)');
+
+  await sendStream(chData, data);
+  p = waitNotify(0xaa, 30000);
+  await write(chWrite, pktM(0xad, [0x00]));
+  await p;
+}
+
+async function doPrint() {
+  if (!job || !chWrite) return;
+  const btn = $('printBtn'); btn.disabled = true; btn.textContent = 'Печатаю…';
+  $('prog').style.display = 'block'; $('prog').value = 0;
+  try {
+    const rows = packRows(job);
+    log('Печать: ' + job.w + '×' + job.h + ', протокол ' + proto);
+    if (proto === 'mxw') await printMXW(rows); else await printClassic(rows);
+  } catch (e) { alert(e.message); log('ERR ' + e.message); }
+  btn.textContent = 'Печать'; $('prog').style.display = 'none'; updateBtn();
+}
+
+$('connectBtn').onclick = connect;
+$('printBtn').onclick = doPrint;
+$('proto').onchange = () => { if (chWrite) proto = $('proto').value === 'auto' ? (chData ? 'mxw' : 'classic') : $('proto').value; };
+if (!navigator.bluetooth) { $('noBt').style.display = 'block'; $('connectBtn').disabled = true; }
+render();
+</script>
+</body>
+</html>

@@ -90,7 +90,7 @@
   </section>
 
   <section class="card">
-    <details>
+    <details id="det">
       <summary>Настройки и журнал</summary>
       <div class="row"><label>Протокол</label>
         <select id="proto">
@@ -284,25 +284,43 @@ function waitNotify(cmd, ms) {
 function setStatus(s, ok) { $('status').textContent = s; $('status').classList.toggle('ok', !!ok); }
 function updateBtn() { $('printBtn').disabled = !(job && chWrite); }
 
+const U = s => '0000' + s + '-0000-1000-8000-00805f9b34fb';
+const SERVICES = ['ae30', 'af30', 'ff00', '18f0'].map(U);
+const errText = e => (e && (e.message || e.name)) || (typeof e === 'string' ? e : JSON.stringify(e)) || 'неизвестная ошибка';
+
+async function pickDevice() {
+  try {
+    return await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+  } catch (e) {
+    if (e && e.name === 'NotFoundError') throw e;   // пользователь закрыл список
+    log('acceptAllDevices не сработал: ' + errText(e) + ' — пробую фильтры');
+    const filters = SERVICES.map(s => ({ services: [s] }))
+      .concat(['MX', 'GB', 'GT', 'YT', 'X', 'P', 'M', 'C', 'B', 'T'].map(n => ({ namePrefix: n })));
+    return await navigator.bluetooth.requestDevice({ filters, optionalServices: SERVICES });
+  }
+}
+
 async function connect() {
   try {
     setStatus('поиск…');
-    dev = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: [0xae30, 0xaf30, 0xff00, 0x18f0]
-    });
+    dev = await pickDevice();
+    log('Устройство: ' + (dev.name || '(без имени)'));
     dev.addEventListener('gattserverdisconnected', () => {
       chWrite = null; setStatus('отключено'); $('connectBtn').textContent = 'Подключить'; updateBtn();
     });
+    setStatus('подключаю…');
     const srv = await dev.gatt.connect();
     let svc = null;
-    for (const u of [0xae30, 0xaf30, 0xff00, 0x18f0]) { try { svc = await srv.getPrimaryService(u); break; } catch (e) {} }
-    if (!svc) throw new Error('Не нашёл сервис принтера. Это точно камера?');
+    for (const u of SERVICES) { try { svc = await srv.getPrimaryService(u); break; } catch (e) {} }
+    if (!svc) {
+      try { const all = await srv.getPrimaryServices(); log('Сервисы устройства: ' + all.map(x => x.uuid).join(', ')); } catch (e) {}
+      throw new Error('Не нашёл сервис принтера. Это точно камера? Пришлите скриншот журнала.');
+    }
     const chars = await svc.getCharacteristics();
     const props = ['read','write','writeWithoutResponse','notify','indicate'];
     log('Сервис ' + svc.uuid + '\n' + chars.map(c => '  ' + c.uuid.slice(4, 8) + ' ' +
       props.filter(k => c.properties[k]).join(',')).join('\n'));
-    const byId = s => chars.find(c => c.uuid.slice(4, 8) === s);
+    const byId = s => chars.find(c => c.uuid.toLowerCase().slice(4, 8) === s);
     chWrite = byId('ae01') || chars.find(c => c.properties.writeWithoutResponse || c.properties.write);
     chNotify = byId('ae02') || chars.find(c => c.properties.notify);
     chData = byId('ae03') || null;
@@ -313,8 +331,10 @@ async function connect() {
     $('connectBtn').textContent = 'Сменить';
     updateBtn();
   } catch (e) {
-    if (e.name !== 'NotFoundError') { setStatus('ошибка'); alert(e.message); log('ERR ' + e.message); }
-    else setStatus('не подключено');
+    log('ERR connect: ' + errText(e)); $('det').open = true;
+    if (e && e.name === 'NotFoundError') { setStatus('не подключено'); return; }
+    setStatus('ошибка');
+    alert('Не удалось подключиться: ' + errText(e) + '\n\nПроверьте, что камера включена, Bluetooth на телефоне включён, а Fun Print закрыт.');
   }
 }
 
@@ -371,7 +391,7 @@ async function doPrint() {
     const rows = packRows(job);
     log('Печать: ' + job.w + '×' + job.h + ', протокол ' + proto);
     if (proto === 'mxw') await printMXW(rows); else await printClassic(rows);
-  } catch (e) { alert(e.message); log('ERR ' + e.message); }
+  } catch (e) { alert('Ошибка печати: ' + errText(e)); log('ERR print: ' + errText(e)); }
   btn.textContent = 'Печать'; $('prog').style.display = 'none'; updateBtn();
 }
 

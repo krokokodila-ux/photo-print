@@ -105,6 +105,7 @@
       <div class="row"><label>Прокрутка в конце</label><input type="range" id="feed" min="0" max="200" value="80"></div>
       <div class="row"><label>Размер пакета</label><input type="range" id="chunk" min="20" max="240" value="120"></div>
       <div class="row"><label>Пауза, мс</label><input type="range" id="delay" min="0" max="40" value="10"></div>
+      <label class="chk"><input type="checkbox" id="showAll"> Показывать все Bluetooth-устройства при поиске</label>
       <label class="chk"><input type="checkbox" id="flip"> Печатает вверх ногами — перевернуть</label>
       <label class="chk"><input type="checkbox" id="msb"> Картинка «рябит» — другой порядок бит</label>
       <div id="log"></div>
@@ -288,16 +289,12 @@ const U = s => '0000' + s + '-0000-1000-8000-00805f9b34fb';
 const SERVICES = ['ae30', 'af30', 'ff00', '18f0'].map(U);
 const errText = e => (e && (e.message || e.name)) || (typeof e === 'string' ? e : JSON.stringify(e)) || 'неизвестная ошибка';
 
+const PREFIXES = ['MX', 'GB', 'GT', 'YT', 'X', 'C', 'P', 'M', 'T', 'B', 'K', 'Mini', 'Kid', 'Fun', 'Cam', 'Print'];
 async function pickDevice() {
-  try {
+  if ($('showAll').checked)
     return await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
-  } catch (e) {
-    if (e && e.name === 'NotFoundError') throw e;   // пользователь закрыл список
-    log('acceptAllDevices не сработал: ' + errText(e) + ' — пробую фильтры');
-    const filters = SERVICES.map(s => ({ services: [s] }))
-      .concat(['MX', 'GB', 'GT', 'YT', 'X', 'P', 'M', 'C', 'B', 'T'].map(n => ({ namePrefix: n })));
-    return await navigator.bluetooth.requestDevice({ filters, optionalServices: SERVICES });
-  }
+  const filters = SERVICES.map(s => ({ services: [s] })).concat(PREFIXES.map(n => ({ namePrefix: n })));
+  return await navigator.bluetooth.requestDevice({ filters, optionalServices: SERVICES });
 }
 
 async function connect() {
@@ -332,7 +329,11 @@ async function connect() {
     updateBtn();
   } catch (e) {
     log('ERR connect: ' + errText(e)); $('det').open = true;
-    if (e && e.name === 'NotFoundError') { setStatus('не подключено'); return; }
+    if (e && e.name === 'NotFoundError') {
+      setStatus('не подключено');
+      if (!$('showAll').checked && confirm('Камеры нет в списке? Показать все Bluetooth-устройства?')) { $('showAll').checked = true; connect(); }
+      return;
+    }
     setStatus('ошибка');
     alert('Не удалось подключиться: ' + errText(e) + '\n\nПроверьте, что камера включена, Bluetooth на телефоне включён, а Fun Print закрыт.');
   }

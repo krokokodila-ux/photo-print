@@ -105,8 +105,8 @@
         <select id="width"><option>384</option><option>576</option></select>
       </div>
       <div class="row"><label>Прокрутка в конце</label><input type="range" id="feed" min="0" max="200" value="80"></div>
-      <div class="row"><label>Размер пакета</label><input type="range" id="chunk" min="20" max="240" value="120"></div>
-      <div class="row"><label>Пауза, мс</label><input type="range" id="delay" min="0" max="40" value="10"></div>
+      <div class="row"><label>Размер пакета</label><input type="range" id="chunk" min="20" max="240" value="56"></div>
+      <div class="row"><label>Пауза, мс</label><input type="range" id="delay" min="0" max="60" value="15"></div>
       <label class="chk"><input type="checkbox" id="showAll"> Показывать все Bluetooth-устройства при поиске</label>
       <label class="chk"><input type="checkbox" id="flip"> Печатает вверх ногами — перевернуть</label>
       <label class="chk"><input type="checkbox" id="msb"> Картинка «рябит» — другой порядок бит</label>
@@ -297,8 +297,10 @@ async function sendStream(ch, bytes) {
     await write(ch, bytes.subarray(i, i + chunk));
     if (delay) await sleep(delay);
     prog.value = i / bytes.length;
+    if (i % (chunk * 100) < chunk) log('отправлено ' + Math.round(100 * i / bytes.length) + '%');
   }
   prog.value = 1;
+  log('отправлено 100%');
 }
 function onNotify(e) {
   const v = new Uint8Array(e.target.value.buffer.slice(0));
@@ -424,6 +426,7 @@ async function doPrint() {
     const rows = packRows(job);
     log('Печать: ' + job.w + '×' + job.h + ', протокол ' + proto);
     if (proto === 'mxw') await printMXW(rows); else await printClassic(rows);
+    log('Готово');
   } catch (e) { alert('Ошибка печати: ' + errText(e)); log('ERR print: ' + errText(e)); }
   btn.textContent = 'Печать'; $('prog').style.display = 'none'; updateBtn();
 }

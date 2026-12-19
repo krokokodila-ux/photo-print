@@ -68,10 +68,12 @@
     <div class="row"><label>Обработка</label>
       <select id="dither">
         <option value="fs">Плавная (фото)</option>
+        <option value="line">Рисунок / надписи</option>
         <option value="atkinson">Контрастная</option>
         <option value="threshold">Чёрно-белая</option>
       </select>
     </div>
+    <label class="chk" id="boldWrap"><input type="checkbox" id="thick" checked> Сделать линии жирнее</label>
     <label class="chk"><input type="checkbox" id="rotate"> Повернуть на 90° (крупнее для горизонтальных фото)</label>
   </section>
 
@@ -141,8 +143,21 @@ $('file').onchange = e => {
   img.onload = () => { srcImg = img; render(); };
   img.src = URL.createObjectURL(f);
 };
-['bright','contrast','dither','rotate','text','fsize','align','bold','width','flip']
+['bright','contrast','dither','thick','rotate','text','fsize','align','bold','width','flip']
   .forEach(id => $(id).addEventListener('input', render));
+
+/* Плавное уменьшение в несколько шагов: тонкие линии не пропадают */
+function scaled(img, tw, th) {
+  let cur = img, cw = img.naturalWidth || img.width, ch = img.naturalHeight || img.height;
+  while (cw / 2 > tw && ch / 2 > th) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(cw / 2); c.height = Math.round(ch / 2);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.imageSmoothingQuality = 'high'; x.drawImage(cur, 0, 0, c.width, c.height);
+    cur = c; cw = c.width; ch = c.height;
+  }
+  return cur;
+}
 
 function drawSource() {
   const w = +$('width').value;
@@ -153,8 +168,9 @@ function drawSource() {
     const h = Math.round((rot ? iw : ih) * w / (rot ? ih : iw));
     c.width = w; c.height = h;
     x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
-    if (rot) { x.translate(w, 0); x.rotate(Math.PI / 2); x.drawImage(srcImg, 0, 0, h, w); }
-    else x.drawImage(srcImg, 0, 0, w, h);
+    const src = scaled(srcImg, rot ? h : w, rot ? w : h);
+    if (rot) { x.translate(w, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0, h, w); }
+    else x.drawImage(src, 0, 0, w, h);
   } else {
     const t = $('text').value; if (!t.trim()) return null;
     const fs = +$('fsize').value, font = ($('bold').checked ? 'bold ' : '') + fs + 'px -apple-system,system-ui,sans-serif';
@@ -206,13 +222,29 @@ function render() {
   const d = c.getContext('2d').getImageData(0, 0, w, h).data;
   const g = new Float32Array(w * h);
   const br = +$('bright').value, ct = +$('contrast').value;
+  $('boldWrap').style.display = (mode === 'photo' && $('dither').value === 'line') ? '' : 'none';
   const f = (259 * (ct + 255)) / (255 * (259 - ct));
   for (let i = 0; i < g.length; i++) {
     let v = 0.299 * d[4*i] + 0.587 * d[4*i+1] + 0.114 * d[4*i+2];
     if (mode === 'photo') v = f * (v - 128) + 128 + br;
     g[i] = v;
   }
-  const bits = dither(g, w, h, mode === 'text' ? 'threshold' : $('dither').value);
+  const kind = mode === 'text' ? 'threshold' : $('dither').value;
+  let bits;
+  if (kind === 'line') {
+    // всё, что заметно темнее белого, — чёрное; яркость двигает порог
+    const thr = 200 + br * 0.5;
+    bits = new Uint8Array(w * h);
+    for (let i = 0; i < g.length; i++) bits[i] = g[i] < thr ? 1 : 0;
+    if ($('thick').checked) {
+      const b2 = bits.slice();
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (bits[y * w + x]) {
+        if (x + 1 < w) b2[y * w + x + 1] = 1;
+        if (y + 1 < h) b2[(y + 1) * w + x] = 1;
+      }
+      bits = b2;
+    }
+  } else bits = dither(g, w, h, kind);
   job = { w, h, bits };
   pv.width = w; pv.height = h;
   const im = px.createImageData(w, h);
@@ -399,6 +431,8 @@ async function doPrint() {
 $('connectBtn').onclick = connect;
 $('printBtn').onclick = doPrint;
 $('proto').onchange = () => { if (chWrite) proto = $('proto').value === 'auto' ? (chData ? 'mxw' : 'classic') : $('proto').value; };
+$('dither').value = localStorage.getItem('dither') || 'fs';
+$('dither').addEventListener('change', () => localStorage.setItem('dither', $('dither').value));
 if (!navigator.bluetooth) { $('noBt').style.display = 'block'; $('connectBtn').disabled = true; }
 render();
 </script>
